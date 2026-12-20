@@ -206,13 +206,13 @@ const SHAPE = { int: /^\d{2,7}$/, digit: /^\d{1,7}$/, pct: /^\d{1,3}(\.\d{1,2})?
 function resultsCells(a, W, H) {
   const { px, y0, p } = a;
   const R = (dy, x0, x1, hu) => rectBox(W, H, px + x0 * p, y0 + (dy - hu) * p, px + x1 * p, y0 + (dy + hu) * p);
-  return { ore: R(-9.4, -0.3, 9.5, 0.6), mass: R(-8.15, 4.75, 8.4, 0.55), res: R(-6.95, 4.75, 8.4, 0.55), inst: R(-5.76, 4.75, 8.4, 0.55),
+  return { ore: R(-9.4, -0.3, 9.5, 0.6), mass: R(-8.15, 4.75, 10.2, 0.55), res: R(-6.95, 4.75, 10.2, 0.55), inst: R(-5.76, 4.75, 10.2, 0.55),
     diff: R(-4.52, 2.2, 10.8, 0.6), scu: R(-2.49, 6.8, 10.4, 0.55), pct: (i) => R(i, -0.5, 2.9, 0.55), name: (i) => R(i, 2.5, 8.7, 0.55), qual: (i) => R(i, 8.85, 11.0, 0.55) };
 }
 function laserCells(a, W, H) {
   const { lx0, slope, row0, q } = a, left = (r) => lx0 + slope * r;
   return { name: rectBox(W, H, left(0) + 0.4 * q, row0 - 3.23 * q - 0.7 * q, left(0) + 15.8 * q, row0 - 3.23 * q + 0.7 * q),
-    value: (r) => rectBox(W, H, left(r) + 5.65 * q, row0 + r * q - 0.6 * q, left(r) + 7.6 * q, row0 + r * q + 0.6 * q),
+    value: (r) => rectBox(W, H, left(r) + (a.kind === 'extract' ? 5.2 : 5.65) * q, row0 + r * q - 0.6 * q, left(r) + (a.kind === 'extract' ? 8.8 : 7.6) * q, row0 + r * q + 0.6 * q),
     row: (r) => rectBox(W, H, left(r) - 0.8 * q, row0 + r * q - 0.6 * q, left(r) + 8.2 * q, row0 + r * q + 0.6 * q) };
 }
 
@@ -254,15 +254,19 @@ async function readResults(image, worker, a, sc) {
 // ── the mining laser panel ───────────────────────────────────────────────────────────────────────────────
 const LASER_ROWS = ['fracture', 'resistance', 'instability', 'optimalRate', 'overchargeRate', 'window', 'shatter'];
 const LASER_WORDS = [['fracture'], ['resistance', 'resist'], ['instability', 'instab'], ['optimal'], ['overch', 'overcharge'], ['window'], ['shatter']];
+// In Extraction mode the panel shows three other numbers (100 = unchanged; the inert level is 100 minus the share filtered out)
+const EXTRACT_ROWS = ['extractPower', 'clustering', 'inertLevel'];
+const EXTRACT_WORDS = [['extract'], ['clusterin', 'cluster'], ['inrt', 'inert']];
 
-function findLaserAnchor(words, scaleGuess) {
+function findLaserAnchor(words, scaleGuess, kind) {
+  const WORDS = kind === 'extract' ? EXTRACT_WORDS : LASER_WORDS, minRows = kind === 'extract' ? 2 : 3;
   // each label word → the row it names
   let hits = [];
   for (const w of words) {
     const k = lettersOf(w.text);
     if (k.length < 4) continue;
-    for (let r = 0; r < LASER_WORDS.length; r++) {
-      if (LASER_WORDS[r].some(t => levenshtein(k.slice(0, t.length), t) <= (t.length >= 7 ? 2 : 1))) { hits.push({ r, x0: w.x0, yc: (w.y0 + w.y1) / 2 }); break; }
+    for (let r = 0; r < WORDS.length; r++) {
+      if (WORDS[r].some(t => levenshtein(k.slice(0, t.length), t) <= (t.length >= 7 ? 2 : 1))) { hits.push({ r, x0: w.x0, yc: (w.y0 + w.y1) / 2 }); break; }
     }
   }
   if (hits.length < 2) return null;
@@ -274,7 +278,7 @@ function findLaserAnchor(words, scaleGuess) {
   let row0 = median(hits.map(h => h.yc - h.r * q));
   // keep only the labels that sit where a row of this spacing would put them; three different rows must agree
   hits = hits.filter(h => Math.abs(h.yc - (row0 + h.r * q)) <= 0.5 * q);
-  if (new Set(hits.map(h => h.r)).size < 3) return null;
+  if (new Set(hits.map(h => h.r)).size < minRows) return null;
   row0 = median(hits.map(h => h.yc - h.r * q));
   // the panel is drawn at a slant, so each row's left edge sits a little further left than the one above
   const rows = new Set(hits.map(h => h.r));
@@ -286,26 +290,71 @@ function findLaserAnchor(words, scaleGuess) {
   } else {
     lx0 = median(hits.map(h => h.x0 - 0));   // too few rows to tell the slant
   }
-  return { lx0, slope, row0, q, hits: hits.length };
+  return { lx0, slope, row0, q, hits: hits.length, kind: kind === 'extract' ? 'extract' : 'fracture' };
+}
+const findAnyLaserAnchor = (words, sc) => findLaserAnchor(words, sc, 'fracture') || findLaserAnchor(words, sc, 'extract');
+
+// The laser's name is the line above the rows ("HOFSTEDE-S2 MINING LASER"), read as words (more reliable than one crop of text).
+async function readLaserTitle(image, worker, a) {
+  const { width: W, height: H } = image.getSize(), q = a.q;
+  const words = await readWords(worker, image, rectBox(W, H, a.lx0 - 1.5 * q, a.row0 - 4.9 * q, a.lx0 + 17 * q, a.row0 - 2.0 * q), 3, 11);
+  const line = words.filter(w => /[A-Za-z0-9]/.test(w.text)).sort((x, y) => x.x0 - y.x0);
+  // the name runs up to the words "MINING LASER" (which may be misread a little)
+  const i = line.findIndex((w, n) => n > 0 && lettersOf(w.text).length >= 4 && (levenshtein(lettersOf(w.text).slice(0, 6), 'mining') <= 2 || levenshtein(lettersOf(w.text), 'laser') <= 2));
+  const head = (i > 0 ? line.slice(0, i) : line.slice(0, 1));
+  while (head.length > 1 && lettersOf(head[head.length - 1].text + '1').length < 3 && !/^(i|ii)$/i.test(lettersOf(head[head.length - 1].text))) head.pop();   // a stray piece of "LASER"
+  return head.map(w => w.text).join(' ').replace(/[^A-Za-z0-9 \-]/g, '').replace(/\s+/g, ' ').trim();
 }
 
 async function readLaser(image, worker, a) {
   const { width: W, height: H } = image.getSize();
   const S = Math.max(3, Math.min(8, Math.round(CFG.target / a.q)));
   const c = laserCells(a, W, H);
-  const out = { name: '', mods: {} };
+  const extract = a.kind === 'extract', rows = extract ? EXTRACT_ROWS : LASER_ROWS;
+  const out = { name: '', kind: extract ? 'extract' : 'fracture', mods: {} };
   out.name = (await readText(worker, image, c.name, S, 7, '')).replace(/\s+/g, ' ').replace(/\s*mining\s*laser.*$/i, '').trim();
-  for (let r = 0; r < LASER_ROWS.length; r++) {
+  if (extract || lettersOf(out.name).length < 4) { const t = await readLaserTitle(image, worker, a); if (lettersOf(t).length >= 4) out.name = t; }
+  for (let r = 0; r < rows.length; r++) {
     // the number's own box (read several ways) and, as a second opinion, the end of the whole row (label and number)
     const votes = new Map();
-    const add = (n, w) => { if (n != null && n >= 20 && n <= 300) votes.set(n, (votes.get(n) || 0) + w); };
+    const add = (n, w) => { if (n != null && n >= (extract ? 5 : 20) && n <= 300) votes.set(n, (votes.get(n) || 0) + w); };
     add(await readNumber(worker, image, c.value(r), S, 'int', '0123456789', { noDot: true, band: false }), 2);
     const row = await readText(worker, image, c.row(r), S, 7, '');
     const m = digitsOnly(row).match(/(\d{2,3})(?!.*\d)/); if (m) add(parseInt(m[1], 10), 1);
     let best = null, bc = 0; for (const [n, c2] of votes) if (c2 > bc) { best = n; bc = c2; }
-    out.mods[LASER_ROWS[r]] = best;
+    out.mods[rows[r]] = best;
   }
   return out;
+}
+
+// "FRACTURE MODE" / "EXTRACTION MODE" is written above the reticle. In Extraction mode the game shows the rock without the
+// laser's mining modifiers, and the laser panel has other rows, so it matters which one the player is in.
+async function readMode(image, worker) {
+  const { width: W, height: H } = image.getSize();
+  const words = await readWords(worker, image, rectBox(W, H, 0.36 * W, 0.22 * H, 0.64 * W, 0.42 * H), 3, 11);
+  for (const w of words) {
+    const k = lettersOf(w.text);
+    if (k.length >= 7 && levenshtein(k.slice(0, 10), 'extraction'.slice(0, Math.min(10, k.length))) <= 2) return 'extraction';
+    if (k.length >= 6 && levenshtein(k.slice(0, 8), 'fracture'.slice(0, Math.min(8, k.length))) <= 2) return 'fracture';
+  }
+  return null;
+}
+// The MINING MODULES list at the left of the screen: one "NAME MODULE" line per fitted module. Returns the names as written
+// ("RIEGER-C3"); the app matches them to its module list.
+async function readModules(image, worker) {
+  const { width: W, height: H } = image.getSize();
+  const words = await readWords(worker, image, rectBox(W, H, 0.08 * W, 0.30 * H, 0.42 * W, 0.78 * H), 2.2, 11);
+  const names = [];
+  for (const m of words) {
+    const k = lettersOf(m.text);
+    if (k.length < 5 || k.length > 6 || levenshtein(k, 'module') > 1) continue;    // MODULES (the heading) is longer
+    const mh = Math.max(8, m.y1 - m.y0), yc = (m.y0 + m.y1) / 2;
+    const left = words.filter(w => w !== m && w.x1 <= m.x0 + 4 && Math.abs((w.y0 + w.y1) / 2 - yc) <= mh * 0.9 && m.x0 - w.x1 < mh * 6).sort((a, b) => a.x0 - b.x0);
+    const name = left.map(w => w.text).join(' ').replace(/[^A-Za-z0-9 \-]/g, '').replace(/\s+/g, ' ').trim();
+    const tok = name.split(' ').filter(t => t.replace(/[^A-Za-z0-9]/g, '').length >= 2).join(' ');
+    if (tok && lettersOf(tok) !== 'mining') names.push({ name: tok, y: yc });
+  }
+  return names.sort((a, b) => a.y - b.y).map(n => n.name);
 }
 
 // A reading is only used when it hangs together: at least two ores the game knows, and shares that add up to about
@@ -370,10 +419,10 @@ async function readFrame(image, worker, lock, onPhase, opts) {
   }
   // a panel found at the edge of a tile can be cut off there, so it is read again from a crop centred on it
   async function locateLaser() {
-    const a = await search('laser', LASER_TILES, findLaserAnchor);
+    const a = await search('laser', LASER_TILES, findAnyLaserAnchor);
     if (!a) return null;
     const q = a.q, words = await readWords(worker, image, rectBox(W, H, a.lx0 - 4 * q, a.row0 - 5 * q, a.lx0 + 17 * q, a.row0 + 9 * q), 2.4, 11);
-    return findLaserAnchor(words, sc) || a;
+    return findLaserAnchor(words, sc, a.kind) || a;
   }
 
   // ── the rock ──
@@ -393,7 +442,14 @@ async function readFrame(image, worker, lock, onPhase, opts) {
   if (lock.laser) {
     const l = await readLaser(image, worker, lock.laser);
     const filled = Object.values(l.mods).filter(v => v != null).length;
-    if (filled >= 4) out.laser = l; else lock.laser = null;
+    if (filled >= (l.kind === 'extract' ? 2 : 4)) out.laser = l; else lock.laser = null;
+  }
+  // which mode, and which modules: only looked at while a rock is on screen (the modules list rarely changes, so not every time)
+  if (out.results) {
+    out.mode = await readMode(image, worker);
+    if (!out.mode && out.laser) out.mode = out.laser.kind === 'extract' ? 'extraction' : 'fracture';
+    if (!lock.modules || Date.now() >= (lock.nextModules || 0)) { lock.modules = await readModules(image, worker); lock.nextModules = Date.now() + 15000; }
+    out.modules = lock.modules;
   }
   out.ms = Date.now() - t0;
   return out;
@@ -409,16 +465,18 @@ const mode = (vals) => {
 };
 
 class RockVoter {
-  constructor(size = 6) { this.size = size; this.rock = []; this.laser = []; }
-  reset() { this.rock = []; this.laser = []; }
+  constructor(size = 6) { this.size = size; this.rock = []; this.laser = []; this.modes = []; this.modules = []; }
+  reset() { this.rock = []; this.laser = []; this.modes = []; this.modules = []; }
   add(res) {
     if (res.results) {
       const r = res.results;
       const last = this.rock[this.rock.length - 1];
       if (last && ((last.ore && r.ore && last.ore !== r.ore) || (last.mass && r.mass && Math.abs(last.mass - r.mass) / Math.max(last.mass, r.mass) > 0.15 && this.rock.length >= 2 && !this.rock.some(x => x.mass && Math.abs(x.mass - r.mass) / Math.max(x.mass, r.mass) <= 0.15)))) this.rock = [];
       this.rock.push(r); if (this.rock.length > this.size) this.rock.shift();
+      if (res.mode) { this.modes.push(res.mode); if (this.modes.length > this.size) this.modes.shift(); }
+      if (res.modules) { this.modules.push(res.modules.join('|')); if (this.modules.length > 4) this.modules.shift(); }
     }
-    if (res.laser) { this.laser.push(res.laser); if (this.laser.length > this.size) this.laser.shift(); }
+    if (res.laser) { if (this.laser.length && this.laser[this.laser.length - 1].kind !== res.laser.kind) this.laser = []; this.laser.push(res.laser); if (this.laser.length > this.size) this.laser.shift(); }
   }
   rockView() {
     const rs = this.rock; if (!rs.length) return null;
@@ -431,16 +489,18 @@ class RockVoter {
       comp.push({ pct: mode(at.map(c => c.pct)), name: mode(at.map(c => c.name)), quality: mode(at.map(c => c.quality)) });
     }
     const reads = rs.length;
-    return { reads, ore: v.ore.value, mass: v.mass.value, resistance: v.resistance.value, instability: v.instability.value, difficulty: v.difficulty.value, totalScu: v.totalScu.value,
+    const modeV = mode(this.modes), modsV = mode(this.modules);
+    return { reads, mode: modeV.value, modules: modsV.value ? modsV.value.split('|').filter(Boolean) : [], ore: v.ore.value, mass: v.mass.value, resistance: v.resistance.value, instability: v.instability.value, difficulty: v.difficulty.value, totalScu: v.totalScu.value,
       comp: comp.map(c => ({ pct: c.pct.value, name: c.name.value, quality: c.quality.value, sure: Math.min(c.pct.count, c.name.count) >= Math.min(3, reads) })),
       agree: Math.min(v.mass.count, v.resistance.count, v.instability.count) };
   }
   laserView() {
     const ls = this.laser; if (!ls.length) return null;
     const mods = {}; let agree = 99;
-    for (const k of LASER_ROWS) { const m = mode(ls.map(l => l.mods[k])); mods[k] = m.value; agree = Math.min(agree, m.count); }
-    return { reads: ls.length, name: mode(ls.map(l => l.name)).value, mods, agree };
+    const kind = ls[ls.length - 1].kind || 'fracture';
+    for (const k of (kind === 'extract' ? EXTRACT_ROWS : LASER_ROWS)) { const m = mode(ls.map(l => l.mods[k])); mods[k] = m.value; agree = Math.min(agree, m.count); }
+    return { reads: ls.length, kind, name: mode(ls.map(l => l.name)).value, mods, agree };
   }
 }
 
-module.exports = { resultsCells, laserCells, readLaser, readResults, readWords, readText, prepLocal, PREP, readFrame, RockVoter, findResultsAnchor, findLaserAnchor, LASER_ROWS, oreName, difficultyOf, numberFrom };
+module.exports = { resultsCells, laserCells, readLaser, readResults, readWords, readText, readMode, readModules, prepLocal, PREP, readFrame, RockVoter, findResultsAnchor, findLaserAnchor, findAnyLaserAnchor, LASER_ROWS, EXTRACT_ROWS, oreName, difficultyOf, numberFrom };

@@ -3,6 +3,13 @@
 // The popup shows every entry newer than the version the user last opened and not newer than the one they run,
 // so someone who skips a release still sees what they missed.
 const WHATS_NEW = [
+  { version: '2.0.6', items: [
+    "Updated for Star Citizen 5.0: the item list, blueprints, ore data and mining gear now come from the 5.0 game files. There are 87 new blueprints, including the six mining gadgets.",
+    "Fixed: minimizing the overlay could leave a white bar in the bottom-left corner of the screen. It now goes to the taskbar, and your Show / Hide key or the tray icon brings it back.",
+    "Better: the live rock scan knows whether your laser is in Fracture or Extraction mode, and reads the names of your fitted mining modules from the screen.",
+    "Fixed: the live rock scan cut off long instability numbers such as 172.05.",
+    "The live scan has not been checked in 5.0 yet. If it reads something wrong, send it in from Settings > Report a Bug.",
+  ] },
   { version: '2.0.5', items: [
     "New: the Loadout tab now checks the rock's mass. Check a rock has a Mass box (the live scan fills it), and the advice says whether each laser has the power to crack the rock. If no single MOLE laser is enough, it tells you which lasers to fire together.",
     "New: mining gadgets are worked out for every laser, and for lasers fired together. A gadget can turn a rock that is too much for your lasers into one they can crack, and the advice says which laser does it. Tap the gadgets you carry (Loadout > Gadgets you carry) and only those are suggested.",

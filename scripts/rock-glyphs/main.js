@@ -51,7 +51,9 @@ app.whenReady().then(async () => {
     const image = nativeImage.createFromPath(path.join(FRAMES_DIR, item.frame));
     const { width: W, height: H } = image.getSize();
     if (item.results || item.laser) {
-      const res = await rock.readFrame(image, worker, {});
+      let res = await rock.readFrame(image, worker, {});
+      // a panel away from the usual place is only searched for after a few readings, so read until it is found
+      for (let i = 0; i < 12 && !res.lock.results; i++) res = await rock.readFrame(image, worker, res.lock);
       if (item.lockResults) res.lock.results = item.lockResults;
       if (item.results) {
         const a = res.lock.results; if (!a) { skipped.push(`${item.frame}: results panel not found`); }

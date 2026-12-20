@@ -81,8 +81,10 @@ for (const r of d.records) {
     }
     const pc = comp(o, 'SItemPortContainerComponentParams');
     const slots = pc ? (d.resolve(pc, 3).Ports || []).filter(p => (p.Types || []).some(t => t.Type === 'MiningModifier')).length : 0;
-    // a laser made for one ship (the Golem's) says so in the tags it needs; the ordinary mounting tag does not count
-    const needs = String(def.RequiredTags || '').split(/\s+/).filter(t => t && !/^miningMount$/i.test(t))[0] || '';
+    // a laser made for one ship (the Golem's) says so in its tags: a "$" tag since 5.0, a required tag before that.
+    // The ordinary mounting tag does not count.
+    const own = String(def.Tags || '').split(/\s+/).filter(t => t.startsWith('$')).map(t => t.slice(1));
+    const needs = [...own, ...String(def.RequiredTags || '').split(/\s+/)].filter(t => t && !/^miningMount$/i.test(t))[0] || '';
     lasers.push({
       id: className, name: name.replace(/ Mining Laser$/i, '') + (/MPUV/i.test(className) ? ' (MPUV)' : ''), mfr, size: def.Size, slots,
       ...mods, inert: filter, beam: round2(beam), ...(needs ? { needs } : {}),

@@ -38,7 +38,7 @@ function applyUiZoom() {
 // takes the button away again. Asking for the button after each of those keeps the app's icon in the taskbar.
 function ensureTaskbarButton() {
   const add = () => {
-    if (app.isQuitting || !mainWindow || mainWindow.isDestroyed() || !mainWindow.isVisible()) return;
+    if (app.isQuitting || !mainWindow || mainWindow.isDestroyed() || !mainWindow.isVisible() || mainWindow.isMinimized()) return;
     // off then on: a plain "on" is ignored when Electron thinks the button is already there
     try { mainWindow.setSkipTaskbar(true); mainWindow.setSkipTaskbar(false); } catch { /* the tray icon still works */ }
   };
@@ -48,9 +48,17 @@ function ensureTaskbarButton() {
   setTimeout(add, 700);
 }
 function applyFocusMode() {
-  if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (!mainWindow || mainWindow.isDestroyed() || mainWindow.isMinimized()) return;   // left alone until restored
   try { mainWindow.setFocusable(!gameSafe); } catch { /* not supported: the window keeps behaving as before */ }
   ensureTaskbarButton();
+}
+// Windows has no taskbar button to minimize a not-activatable window to, so it leaves a small white title bar in the
+// bottom-left corner of the screen, over the game. The overlay is an ordinary window for as long as it is minimized;
+// the 'restore' event puts it back to not taking focus.
+function minimizeWindow() {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (!mainWindow.isFocusable()) { mainWindow.setFocusable(true); mainWindow.setSkipTaskbar(false); }
+  mainWindow.minimize();
 }
 let tray = null;
 
@@ -74,17 +82,17 @@ function toggleWindow() {
   if (now - _lastToggle < 300) return;
   _lastToggle = now;
   if (!mainWindow) return;
-  if (mainWindow.isVisible()) mainWindow.hide(); else showWindow();
+  if (mainWindow.isVisible() && !mainWindow.isMinimized()) mainWindow.hide(); else showWindow();
 }
 
 function showWindow() {
   if (!mainWindow || mainWindow.isDestroyed()) return;
-  if (mainWindow.isMinimized()) mainWindow.restore();
-  if (gameSafe) mainWindow.showInactive(); else mainWindow.show();
+  if (gameSafe) mainWindow.showInactive();   // also brings it back from minimized, without taking the game's focus
+  else { if (mainWindow.isMinimized()) mainWindow.restore(); mainWindow.show(); }
   mainWindow.setAlwaysOnTop(true, 'screen-saver');
   mainWindow.moveTop();
   if (!gameSafe) mainWindow.focus();
-  ensureTaskbarButton();
+  applyFocusMode();
 }
 
 // Only one copy runs. Starting the exe again (for example while the first is hidden in the tray) brings the
@@ -330,6 +338,10 @@ function createWindow() {
 
   // after typing (or any time the window is left), go back to not taking focus
   mainWindow.on('blur', () => { if (gameSafe && !keyboardHold && !grabbing) applyFocusMode(); });
+
+  // minimized some other way (not our button) while still not-activatable: redo it as an ordinary window
+  mainWindow.on('minimize', () => { if (gameSafe && !mainWindow.isFocusable()) { mainWindow.restore(); minimizeWindow(); } });
+  mainWindow.on('restore', () => { if (!grabbing && !keyboardHold) applyFocusMode(); });
 
   mainWindow.on('moved',   saveBounds);
   mainWindow.on('resized', saveBounds);
@@ -1105,7 +1117,7 @@ ipcMain.handle('api:getCommodityPricesBatch', async (_, { ids }) => {
 });
 
 // ─── IPC: Window ──────────────────────────────────────────────────────────────
-ipcMain.handle('window:minimize', () => mainWindow?.minimize());
+ipcMain.handle('window:minimize', () => minimizeWindow());
 ipcMain.handle('window:close', () => {
   const behavior = store.get('closeBehavior', 'tray');
   if (behavior === 'quit') {
